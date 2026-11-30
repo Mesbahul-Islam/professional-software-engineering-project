@@ -216,7 +216,7 @@ function lane(role, headline, sub, extra, infoKey, drops) {
   const r = D.roles[role];
   return h('article', { class: 'lane ' + role },
     h('div', { class: 'lane-head' },
-      h('div', { class: 'role' }, r.label),
+      h('div', { class: 'role' }, r.section),
       h('div', { class: 'question' }, r.question),
       headline,
       h('div', { class: 'sub' }, sub),

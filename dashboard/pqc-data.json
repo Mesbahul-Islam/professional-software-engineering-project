@@ -36,9 +36,9 @@
   },
 
   "roles": {
-    "cio": { "label": "CIO", "question": "Are we on track for our biggest customer?", "stance": "No customer outages, no extra budget this year, meet the contract deadline." },
-    "pm": { "label": "Project Manager", "question": "How close are we, and what is blocking us?", "stance": "Keep fallback for legacy field devices until certified replacements arrive in 2028." },
-    "sec": { "label": "Security Officer", "question": "What can be harvested today and decrypted later?", "stance": "Disable classical fallback on all connections by the end of this quarter." }
+    "cio": { "label": "CIO", "section": "Executive Summary", "question": "Are we on track for our biggest customer?", "stance": "No customer outages, no extra budget this year, meet the contract deadline." },
+    "pm": { "label": "Project Manager", "section": "Project Status", "question": "How close are we, and what is blocking us?", "stance": "Keep fallback for legacy field devices until certified replacements arrive in 2028." },
+    "sec": { "label": "Security Officer", "section": "Security Status", "question": "What can be harvested today and decrypted later?", "stance": "Disable classical fallback on all connections by the end of this quarter." }
   },
 
   "indicators": {
