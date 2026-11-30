@@ -1,0 +1,47 @@
+name: Build dashboard
+
+# Builds the React dashboard (v3.x) in the cloud and publishes it on GitHub
+# Pages on every push to master. One-time setup: Settings → Pages →
+# Source: GitHub Actions.
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Pages serves the site under /<repo>/, so asset paths need that prefix.
+      - run: npx vite build --base=/${{ github.event.repository.name }}/
+      - name: Astryx doctor (must pass before delivering)
+        run: npx astryx doctor --built dist
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
