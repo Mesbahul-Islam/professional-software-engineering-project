@@ -2,8 +2,9 @@
 // and the selected page on the right. Global controls (scope, proposed change) sit in
 // every page header. State lives in the URL (?role=…&page=…&scope=customer|org&proposed=1)
 // so a link always opens the same picture.
-// Sprint 3: mock role-based access. Without ?role= the sign-in page is shown; each role
-// (Executive Summary, Project Status, Security Status) only sees the pages in roles.<id>.pages.
+// Sprint 3: mock role-based views. Each view (Executive Summary, Project Status, Security Status)
+// only shows the pages in roles.<id>.pages. A "Dashboard" dropdown in every page header switches
+// between the views; there is no sign-in. Without ?role= the Executive Summary opens.
 import { useMemo, useState } from 'react';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
@@ -17,12 +18,12 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import {
   ShieldCheckIcon, HomeIcon, DocumentChartBarIcon, ArrowsRightLeftIcon, BellAlertIcon,
   ChartBarIcon, ClipboardDocumentCheckIcon, CalendarDaysIcon, BeakerIcon,
-  CpuChipIcon, KeyIcon, WrenchScrewdriverIcon, MegaphoneIcon, ArrowRightStartOnRectangleIcon,
+  CpuChipIcon, KeyIcon, WrenchScrewdriverIcon, MegaphoneIcon, BriefcaseIcon, ClipboardDocumentListIcon,
 } from '@heroicons/react/24/outline';
 import { D, compute, fmtDate } from './model.js';
 import { Page, Overview, ConnectionsPage, AlertsPage, ReadinessPage, ExceptionsPage, ChangesPage } from './pages.jsx';
 import CustomerView from './CustomerView.jsx';
-import SignIn, { ROLE_IDS } from './SignIn.jsx';
+import { Selector } from '@astryxdesign/core/Selector';
 import { LibrariesPage, KeysPage, RemediationPage, BriefingPage } from './advisory.jsx';
 
 const PAGES = [
@@ -40,13 +41,16 @@ const PAGES = [
 ];
 const SECTIONS = ['Dashboards', 'Security', 'Migration'];
 
+const ROLE_IDS = ['cio', 'pm', 'sec'];
+const ROLE_ICONS = { cio: BriefcaseIcon, pm: ClipboardDocumentListIcon, sec: ShieldCheckIcon };
+
 function allowed(role, page) {
   return Boolean(role) && D.roles[role].pages.includes(page);
 }
 
 function readUrl() {
   const p = new URLSearchParams(window.location.search);
-  const role = ROLE_IDS.includes(p.get('role')) ? p.get('role') : null;
+  const role = ROLE_IDS.includes(p.get('role')) ? p.get('role') : 'cio';
   const page = p.get('page') || (p.get('view') === 'customer' ? 'customer' : 'overview');
   return {
     role,
@@ -57,7 +61,7 @@ function readUrl() {
 }
 
 function writeUrl(s) {
-  const p = new URLSearchParams(s.role ? { role: s.role, page: s.page, scope: s.scope } : { scope: s.scope });
+  const p = new URLSearchParams({ role: s.role, page: s.page, scope: s.scope });
   if (s.proposed) p.set('proposed', '1');
   window.history.replaceState(null, '', '?' + p.toString());
 }
@@ -70,8 +74,8 @@ export default function App() {
     setState(next);
   };
   const go = (page) => update({ page: allowed(state.role, page) ? page : 'overview' });
-  const signIn = (role) => update({ role, page: 'overview' });
-  const signOut = () => update({ role: null, page: 'overview' });
+  // Switch to another role's view; stay on the same page if that role may open it.
+  const switchRole = (role) => update({ role, page: allowed(role, state.page) ? state.page : 'overview' });
 
   // The customer report is always scoped to the agreement.
   const scope = state.page === 'customer' ? 'customer' : state.scope;
@@ -89,12 +93,24 @@ export default function App() {
     remediation: M.openTasks.length ? <Text type="supporting" color="secondary">{M.openTasks.length}</Text> : null,
   };
 
-  if (!state.role) return <SignIn onSignIn={signIn} />;
   const role = D.roles[state.role];
   const pages = PAGES.filter((p) => role.pages.includes(p.id))
     .map((p) => (p.id === 'overview' ? { ...p, label: role.section } : p));
   const current = pages.find((p) => p.id === state.page);
   const subtitle = `${D.meta.organisation} · data as of ${fmtDate(D.meta.as_of)} · ${M.scopeLabel}`;
+
+  // The view switch sits left of the page title, large and labelled, so it is the first thing seen.
+  const viewSwitch = (
+    <Selector
+      label="Dashboard"
+      size="lg"
+      variant="secondary"
+      value={state.role}
+      onChange={(r) => r && switchRole(r)}
+      startIcon={ROLE_ICONS[state.role]}
+      options={ROLE_IDS.map((r) => ({ value: r, label: D.roles[r].section, description: D.roles[r].label, icon: ROLE_ICONS[r] }))}
+    />
+  );
 
   const controls = (
     <>
@@ -114,7 +130,7 @@ export default function App() {
   let body;
   if (state.page === 'overview') {
     const o = Overview({ M, go, role: state.role });
-    body = <Page title={role.section} subtitle={subtitle} actions={controls} rail={o.rail} railLabel="Needs attention">{o.content}</Page>;
+    body = <Page title={role.section} subtitle={subtitle} actions={controls} rail={o.rail} railLabel="Needs attention" lead={viewSwitch}>{o.content}</Page>;
   } else {
     const content = {
       customer: <CustomerView M={M} />,
@@ -129,7 +145,7 @@ export default function App() {
       briefing: <BriefingPage M={M} />,
     }[state.page];
     const title = state.page === 'customer' ? `Post-quantum readiness for ${D.contract.short_name}` : current.label;
-    body = <Page title={title} subtitle={subtitle} actions={controls}>{content}</Page>;
+    body = <Page title={title} subtitle={subtitle} actions={controls} lead={viewSwitch}>{content}</Page>;
   }
 
   return (
@@ -147,7 +163,6 @@ export default function App() {
           }
           footer={
             <SideNavSection title="About" isHeaderHidden>
-              <SideNavItem label="Switch role (sign out)" icon={ArrowRightStartOnRectangleIcon} onClick={signOut} />
               <SideNavItem label={`Synthetic data · v${D.meta.dashboard_version}`} icon={BeakerIcon} isDisabled />
             </SideNavSection>
           }

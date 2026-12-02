@@ -33,7 +33,7 @@ import {
 } from './widgets.jsx';
 
 // ---------- Page frame ----------
-export function Page({ title, subtitle, actions, rail, railLabel, children }) {
+export function Page({ title, subtitle, actions, rail, railLabel, lead, children }) {
   const isNarrow = useMediaQuery('(max-width: 1100px)');
   return (
     <Layout
@@ -41,10 +41,13 @@ export function Page({ title, subtitle, actions, rail, railLabel, children }) {
       header={
         <LayoutHeader padding={6} hasDivider>
           <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-            <VStack gap={0.5}>
-              <Heading level={1}>{title}</Heading>
-              <Text type="supporting" color="secondary">{subtitle}</Text>
-            </VStack>
+            <HStack gap={6} vAlign="center" wrap="wrap">
+              {lead}
+              <VStack gap={0.5}>
+                <Heading level={1}>{title}</Heading>
+                <Text type="supporting" color="secondary">{subtitle}</Text>
+              </VStack>
+            </HStack>
             <HStack gap={3} vAlign="center" wrap="wrap">{actions}</HStack>
           </HStack>
         </LayoutHeader>
