@@ -109,7 +109,27 @@ export function Blockers({ M }) {
           );
         })}
       </List>
-      <Text type="supporting" color="secondary">Purple devices serve the {D.contract.short_name} agreement. Focus effort there first.</Text>
+      {M.componentBlockers.length > 0 && (
+        <List hasDividers edge="flush">
+          {M.componentBlockers.map((b) => (
+            <ListItem
+              key={b.code}
+              align="start"
+              label={<Text weight="medium">{b.label}</Text>}
+              description={
+                <VStack gap={2}>
+                  <Text type="supporting" color="secondary">Owner: {b.owner} · Since advisory {D.meta.active_advisory} · {b.items.filter((c) => c.covered).length} of {b.items.length} serve {D.contract.short_name}</Text>
+                  <HStack gap={1} wrap="wrap">
+                    {b.items.map((c) => <Token key={c.id} size="sm" color={c.covered ? 'purple' : 'default'} label={`${c.id} ${c.name}`} description={`${c.lib.name} ${c.version}`} />)}
+                  </HStack>
+                </VStack>
+              }
+              endContent={<Text weight="semibold">{b.items.length}</Text>}
+            />
+          ))}
+        </List>
+      )}
+      <Text type="supporting" color="secondary">Purple devices and components serve the {D.contract.short_name} agreement. Focus effort there first.</Text>
     </VStack>
   );
 }
@@ -118,10 +138,10 @@ export function ExceptionsTable({ M }) {
   if (!M.exceptions.length) return <Text color="secondary">No exceptions in this scope.</Text>;
   const columns = [
     {
-      key: 'device', header: 'Device', width: pixel(150),
+      key: 'device', header: 'Device or component', width: pixel(170),
       renderCell: (x) => (
         <VStack gap={1}>
-          <Text weight="semibold">{x.device}</Text>
+          <Text weight="semibold">{x.target}</Text>
           {x.covered && <Token size="sm" color="purple" label={D.contract.short_name} />}
         </VStack>
       ),
@@ -129,6 +149,7 @@ export function ExceptionsTable({ M }) {
     { key: 'id', header: 'ID', width: pixel(70) },
     { key: 'reason', header: 'Reason', width: proportional(1), renderCell: (x) => D.blockers[x.reason].label },
     { key: 'owner', header: 'Owner', width: proportional(1) },
+    ...(M.exceptions.some((x) => x.interim) ? [{ key: 'interim', header: 'Interim measures', width: proportional(1.4), renderCell: (x) => x.interim || '–' }] : []),
     { key: 'accepted', header: 'Accepted', width: pixel(110), renderCell: (x) => fmtDate(x.accepted) },
     { key: 'expires', header: 'Expires', width: pixel(110), renderCell: (x) => fmtDate(x.expires) },
     {
@@ -138,7 +159,7 @@ export function ExceptionsTable({ M }) {
           : <Badge variant="success" label="Active" />),
     },
   ];
-  return <Table data={M.exceptions} columns={columns} idKey="id" density="balanced" hasHover />;
+  return <Table data={M.exceptions} columns={columns} idKey="id" density="balanced" verticalAlign="top" hasHover />;
 }
 
 // ---------- Security ----------

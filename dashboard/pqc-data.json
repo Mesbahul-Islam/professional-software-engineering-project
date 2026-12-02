@@ -1,12 +1,15 @@
 {
   "meta": {
     "organisation": "Aurora Grid (fictional)",
-    "dashboard_version": "2.0",
-    "sprint": 2,
-    "as_of": "2026-11-17",
+    "dashboard_version": "3.2",
+    "sprint": 3,
+    "as_of": "2026-12-02",
     "synthetic": true,
     "next_board_report": "2026-12-10",
     "monitoring_points_total": 300,
+    "active_advisory": "ADV-2026-031",
+    "team_capacity_days_per_month": 40,
+    "role_note": "Mock role-based access (Sprint 3): each role signs in to its own view and only sees the pages listed in roles.<id>.pages. There is no real authentication.",
     "note": "All records are synthetic. Every number on the dashboard is calculated from the records below. Change a record, reload the page, and all views update."
   },
 
@@ -29,16 +32,17 @@
     "forecast_months": 3,
     "at_risk_margin": 3,
     "sensitivity_weight": { "high": 3, "medium": 2, "low": 1 },
-    "status_text": "GREEN only when all three checks pass. RED when the forecast is more than 3 points below the contract target, or a high-severity downgrade alert is open. AMBER otherwise. Accepted exceptions still count as exposure.",
+    "status_text": "GREEN only when all five checks pass. RED when the forecast is more than 3 points below the contract target, a high-severity downgrade alert is open, or a component runs an affected ML-KEM library without an accepted exception. AMBER otherwise. Accepted exceptions still count as exposure, and an unconfirmed library or an unrotated key never allows GREEN.",
     "hndl_text": "HNDL rating per connection: HIGH = high-sensitivity data that stays valuable 5+ years. MEDIUM = high-sensitivity data with a shorter life, or medium-sensitivity data that stays valuable 1+ year. LOW = everything else (for example telemetry that is worthless within days).",
-    "readiness_text": "Readiness = share of connections using ML-KEM (X25519MLKEM768), weighted by data sensitivity (high 3×, medium 2×, low 1×). Measured monthly per service. A scope's score is the average of its services, weighted by connection volume.",
-    "forecast_text": "Forecast = today's score + the average monthly gain of the last 3 months × months left until the contract deadline."
+    "readiness_text": "Readiness = share of connections using ML-KEM (X25519MLKEM768), weighted by data sensitivity (high 3×, medium 2×, low 1×). Measured monthly per service. Since the advisory, connections handled by a component with an affected or unconfirmed ML-KEM library are not counted as ready. A scope's score is the average of its services, weighted by connection volume.",
+    "library_text": "A component is AFFECTED when its current library version is inside an advisory's affected range, FIXED when it was affected on the advisory date and has since been updated, UNCONFIRMED when the vendor has not said whether its version is affected, and NOT AFFECTED otherwise. A key must be rotated when a component using it was affected or unconfirmed and the key was last rotated before the advisory was published.",
+    "forecast_text": "Forecast = today's honest score + the points that come back when remediation tasks due before the deadline are done + the average monthly gain of the last 3 months × months left until the contract deadline × the share of the team's time not taken by open remediation work."
   },
 
   "roles": {
-    "cio": { "label": "CIO", "section": "Executive Summary", "question": "Are we on track for our biggest customer?", "stance": "No customer outages, no extra budget this year, meet the contract deadline." },
-    "pm": { "label": "Project Manager", "section": "Project Status", "question": "How close are we, and what is blocking us?", "stance": "Keep fallback for legacy field devices until certified replacements arrive in 2028." },
-    "sec": { "label": "Security Officer", "section": "Security Status", "question": "What can be harvested today and decrypted later?", "stance": "Disable classical fallback on all connections by the end of this quarter." }
+    "cio": { "label": "CIO", "section": "Executive Summary", "question": "Are we on track for our biggest customer?", "stance": "No customer outages, no extra budget this year, meet the contract deadline.", "pages": ["overview", "customer", "briefing", "changes"] },
+    "pm": { "label": "Project Manager", "section": "Project Status", "question": "How close are we, and what is blocking us?", "stance": "Keep fallback for legacy field devices until certified replacements arrive in 2028.", "pages": ["overview", "readiness", "remediation", "exceptions", "changes"] },
+    "sec": { "label": "Security Officer", "section": "Security Status", "question": "What can be harvested today and decrypted later?", "stance": "Disable classical fallback on all connections by the end of this quarter.", "pages": ["overview", "connections", "alerts", "libraries", "keys", "remediation", "exceptions"] }
   },
 
   "indicators": {
@@ -57,6 +61,10 @@
     "hndl": {
       "can": "How much sensitive, long-lived data travels over classical key exchange each week.",
       "cannot": "Whether anyone is actually recording it, or when quantum decryption becomes practical."
+    },
+    "library": {
+      "can": "Which ML-KEM library and version each component runs, whether a known advisory covers that version, and whether the keys it used have been rotated since.",
+      "cannot": "Whether an attacker took timing measurements, whether a key was already recovered, or whether past traffic was decrypted. No findings does not mean not compromised. It also cannot know about flaws that no advisory describes yet."
     }
   },
 
@@ -74,7 +82,10 @@
     "no-hardware": { "label": "No ML-KEM support in hardware", "owner": "Field operations" },
     "firmware": { "label": "ML-KEM firmware not yet deployed", "owner": "Migration team" },
     "vendor-cert": { "label": "Awaiting certified replacement", "owner": "Procurement" },
-    "unknown": { "label": "Cause not yet known", "owner": "Security team" }
+    "unknown": { "label": "Cause not yet known", "owner": "Security team" },
+    "affected-library": { "label": "Runs an ML-KEM library affected by the advisory", "owner": "Platform security" },
+    "unconfirmed-library": { "label": "Vendor has not confirmed whether its library is affected", "owner": "Procurement lead" },
+    "unrotated-key": { "label": "Long-term key not rotated since the advisory", "owner": "Platform security" }
   },
 
   "devices": [
@@ -132,14 +143,15 @@
     { "id": "EX-05", "device": "SNS-W-207", "reason": "no-hardware", "owner": "Field operations lead", "accepted": "2026-07-15", "expires": "2027-06-30" },
     { "id": "EX-06", "device": "SNS-W-211", "reason": "no-hardware", "owner": "Field operations lead", "accepted": "2026-07-15", "expires": "2027-06-30" },
     { "id": "EX-07", "device": "BADGE-GW-3", "reason": "unknown", "owner": "Security team lead", "accepted": "2026-10-15", "expires": "2027-01-15" },
-    { "id": "EX-08", "device": "OMS-FEED-02", "reason": "vendor-cert", "owner": "Procurement lead", "accepted": "2026-08-01", "expires": "2027-01-31" }
+    { "id": "EX-08", "device": "OMS-FEED-02", "reason": "vendor-cert", "owner": "Procurement lead", "accepted": "2026-08-01", "expires": "2027-01-31" },
+    { "id": "EX-09", "device": null, "component": "K03", "reason": "affected-library", "owner": "Network control lead", "accepted": "2026-11-27", "expires": "2026-12-20", "interim": "Decapsulation rate limit on the front-end processor, alert on unusual handshake timing, and access limited to two control-room hosts until the 15 Dec update." }
   ],
 
   "planned_steps": [
-    { "date": "2026-12-15", "title": "Firmware wave 2 on 4 devices", "services": ["scada-control", "field-telemetry", "meter-portal", "billing", "corporate-it"], "outage_risk": "medium", "customer_impact": "The meter portal restarts for about 20 minutes in the night window." },
-    { "date": "2026-12-31", "title": "Switch off fallback everywhere (proposed by Security)", "services": ["scada-control", "field-telemetry", "meter-portal", "billing", "outage-map", "corporate-it"], "outage_risk": "high", "customer_visible": false, "customer_impact": "Devices that cannot use the new encryption go offline. The meter portal and outage map would lose data." },
-    { "date": "2027-01-20", "title": "Replace the outage-map feed server", "services": ["outage-map"], "outage_risk": "medium", "customer_impact": "The outage map is read-only for about 1 hour." },
-    { "date": "2027-02-15", "title": "Install 2 certified replacement units", "services": ["scada-control", "billing"], "outage_risk": "low", "customer_impact": "No customer impact. Work happens in the maintenance window." }
+    { "date": "2026-12-15", "title": "Firmware wave 2 on 4 devices", "effort_days": 12, "services": ["scada-control", "field-telemetry", "meter-portal", "billing", "corporate-it"], "outage_risk": "medium", "customer_impact": "The meter portal restarts for about 20 minutes in the night window." },
+    { "date": "2026-12-31", "title": "Switch off fallback everywhere (proposed by Security)", "is_proposal": true, "effort_days": 6, "services": ["scada-control", "field-telemetry", "meter-portal", "billing", "outage-map", "corporate-it"], "outage_risk": "high", "customer_visible": false, "customer_impact": "Devices that cannot use the new encryption go offline. The meter portal and outage map would lose data." },
+    { "date": "2027-01-20", "title": "Replace the outage-map feed server", "effort_days": 4, "services": ["outage-map"], "outage_risk": "medium", "customer_impact": "The outage map is read-only for about 1 hour." },
+    { "date": "2027-02-15", "title": "Install 2 certified replacement units", "effort_days": 8, "services": ["scada-control", "billing"], "outage_risk": "low", "customer_impact": "No customer impact. Work happens in the maintenance window." }
   ],
 
   "risks": [
@@ -147,20 +159,113 @@
     { "id": "R2", "severity": "high", "scopes": ["org"], "title": "Suspected tampering on an internal link", "plain": "One internal link suddenly stopped using the new encryption. Security is investigating. Customer services are not affected.", "decision": "No decision yet. Security reports by 19 Nov." },
     { "id": "R3", "severity": "medium", "scopes": ["customer"], "title": "Customer asks to add the outage map to the agreement", "plain": "The proposed change adds our least-ready service. If accepted as is, the contract forecast drops to the edge of the target.", "decision": "Accept as proposed, or negotiate a later date for the outage map." },
     { "id": "R4", "severity": "medium", "scopes": ["customer", "org"], "title": "December update is the critical step", "plain": "Most of the remaining gain depends on one firmware update on 15 December. If it slips, the deadline is at risk.", "decision": "Keep the 15 Dec window free of other changes." },
-    { "id": "R5", "severity": "medium", "scopes": ["org"], "title": "Corporate systems are falling behind", "plain": "Badge and camera systems are the least ready, but they are not covered by the customer agreement.", "decision": "Plan them for the 2027 budget." }
+    { "id": "R5", "severity": "medium", "scopes": ["org"], "title": "Corporate systems are falling behind", "plain": "Badge and camera systems are the least ready, but they are not covered by the customer agreement.", "decision": "Plan them for the 2027 budget." },
+    { "id": "R6", "severity": "high", "scopes": ["customer", "org"], "title": "A flaw in the encryption software we use", "plain": "A security flaw was found in software that does the new quantum-safe encryption. Most systems are already updated. One control system is updated on 15 December, and one payment module waits for its supplier. Until keys are replaced, some protected traffic could be read by an attacker who prepared for it.", "decision": "Approve the remaining key replacements in the night windows, and decide when and what to tell Kestrel Water." },
+    { "id": "R7", "severity": "medium", "scopes": ["customer", "org"], "title": "Unplanned security work competes with the migration", "plain": "Fixing the flaw takes time from the migration team. It uses most of this year's remaining budget and slows progress toward the contract target.", "decision": "Keep the 15 Dec firmware update as the priority and pay remediation from the remaining 2026 budget." }
   ],
 
   "notification_rules": [
     { "when": "High-severity downgrade alert on any service", "channel": "Email + SMS within 15 minutes" },
     { "when": "Problem that affects a service covered by the customer agreement", "channel": "Email the same day" },
     { "when": "Contract forecast falls below the target", "channel": "Email the same day" },
-    { "when": "Exception expired or expiring within 30 days", "channel": "Weekly digest" }
+    { "when": "Exception expired or expiring within 30 days", "channel": "Weekly digest" },
+    { "when": "New security advisory matches a library or version we use", "channel": "Email + SMS to Security and the CIO within 1 hour" },
+    { "when": "Remediation task overdue on a service covered by the customer agreement", "channel": "Email the same day" }
   ],
 
   "notifications": [
+    { "sent": "2026-12-01 09:40", "severity": "medium", "services": ["corporate-it"], "channel": "Email + SMS", "title": "New advisory matches a library we use", "detail": "A low-severity flaw in the library used by the camera recorders was published on 30 Nov. Security has not reviewed it yet. Customer services are not affected." },
+    { "sent": "2026-11-25 11:05", "severity": "high", "services": ["meter-portal", "billing", "scada-control", "field-telemetry", "corporate-it"], "channel": "Email + SMS", "title": "Security flaw in our quantum-safe encryption software", "detail": "An advisory describes a flaw that can expose keys. It affects services covered by the Kestrel Water agreement. Security is updating software and replacing keys. Customer communication goes through the CIO only." },
     { "sent": "2026-11-16 03:27", "severity": "high", "services": ["corporate-it"], "channel": "Email + SMS", "title": "Suspected attack on an internal link", "detail": "An internal link stopped using quantum-safe encryption after a network change. Security is investigating. Customer services are not affected." },
     { "sent": "2026-11-14 15:30", "severity": "medium", "services": ["billing"], "channel": "Email", "title": "Unusual failures on a billing link", "detail": "A billing link fell back to old encryption after repeated failures. It affects a service covered by the Kestrel Water agreement." },
     { "sent": "2026-11-13 10:05", "severity": "medium", "services": ["outage-map"], "channel": "Email", "title": "Customer proposed a contract change", "detail": "Kestrel Water wants the outage map covered from 1 Jan 2027." },
     { "sent": "2026-11-09 08:00", "severity": "medium", "services": ["scada-control"], "channel": "Weekly digest", "title": "Exception expired without review", "detail": "The fallback exception for a pumping-station controller expired on 1 Nov." }
+  ],
+
+  "libraries": [
+    { "id": "corvid-mlkem", "name": "corvid-mlkem", "kind": "C library", "source": "Open source (fictional)" },
+    { "id": "tessera-pq", "name": "tessera-pq", "kind": "TLS stack module", "source": "Tessera Labs (fictional)" },
+    { "id": "kemlite", "name": "kemlite", "kind": "Embedded library", "source": "Open source (fictional)" },
+    { "id": "hsm-pq-module", "name": "HSM firmware PQ module", "kind": "Vendor firmware", "source": "Payment HSM vendor (fictional)" }
+  ],
+
+  "advisories": [
+    { "id": "ADV-2026-031", "published": "2026-11-24", "received": "2026-11-25", "severity": "high", "reviewed": true, "title": "Timing side-channel in ML-KEM decapsulation", "plain": "An attacker who can time many decapsulations with the same long-term key can recover that key and decrypt all traffic protected by it.", "affects": [
+      { "library": "corvid-mlkem", "introduced": "2.0.0", "fixed": "2.4.1" },
+      { "library": "tessera-pq", "introduced": "1.6.0", "fixed": "1.9.3" },
+      { "library": "hsm-pq-module", "introduced": "0.0.0", "fixed": null, "unconfirmed": true }
+    ] },
+    { "id": "ADV-2026-034", "published": "2026-11-30", "received": "2026-12-01", "severity": "low", "reviewed": false, "title": "Excess memory use on malformed ciphertexts", "plain": "A malformed message can make the library use too much memory and restart. No keys are exposed.", "affects": [
+      { "library": "kemlite", "introduced": "0.6.0", "fixed": "0.8.2" }
+    ] },
+    { "id": "ADV-2026-029", "published": "2026-11-10", "received": "2026-11-11", "severity": "medium", "reviewed": true, "title": "Weak randomness on one microcontroller family", "plain": "Keys generated on one microcontroller family may be predictable.", "affects": [
+      { "library": "pqm-micro", "introduced": "1.0.0", "fixed": "1.3.0" }
+    ] }
+  ],
+
+  "components": [
+    { "id": "K01", "name": "Meter portal TLS gateway", "service": "meter-portal", "library": "corvid-mlkem", "version_at_advisory": "2.3.0", "version": "2.4.1", "connections": 380, "key": "KEY-PORTAL-01", "dependency_file": "portal-gateway/conan.lock", "checked": "2026-11-25", "checked_by": "Platform security" },
+    { "id": "K02", "name": "Billing API edge", "service": "billing", "library": "corvid-mlkem", "version_at_advisory": "2.3.0", "version": "2.4.1", "connections": 138, "key": "KEY-BILL-01", "dependency_file": "billing-edge/conan.lock", "checked": "2026-11-25", "checked_by": "Platform security" },
+    { "id": "K03", "name": "SCADA front-end processor", "service": "scada-control", "library": "tessera-pq", "version_at_advisory": "1.8.2", "version": "1.8.2", "connections": 40, "key": "KEY-SCADA-01", "dependency_file": "fep/firmware-manifest.xml", "checked": "2026-11-26", "checked_by": "Network control team" },
+    { "id": "K04", "name": "Field telemetry collector", "service": "field-telemetry", "library": "tessera-pq", "version_at_advisory": "1.9.0", "version": "1.9.3", "connections": 220, "key": "KEY-TEL-01", "dependency_file": "collector/package-lock.json", "checked": "2026-11-26", "checked_by": "Network control team" },
+    { "id": "K05", "name": "Outage-map API", "service": "outage-map", "library": "corvid-mlkem", "version_at_advisory": "1.9.4", "version": "1.9.4", "connections": 55, "key": "KEY-OMS-01", "dependency_file": "outage-api/conan.lock", "checked": "2026-11-25", "checked_by": "Platform security" },
+    { "id": "K06", "name": "Corporate VPN concentrator", "service": "corporate-it", "library": "tessera-pq", "version_at_advisory": "1.8.0", "version": "1.9.3", "connections": 150, "key": "KEY-VPN-01", "dependency_file": "vpn/firmware-manifest.xml", "checked": "2026-11-25", "checked_by": "IT operations" },
+    { "id": "K07", "name": "Camera recorder fleet", "service": "corporate-it", "library": "kemlite", "version_at_advisory": "0.7.4", "version": "0.7.4", "connections": 20, "key": "KEY-CAM-01", "dependency_file": "cam-fleet/sbom.json", "checked": "2026-11-25", "checked_by": "IT operations" },
+    { "id": "K08", "name": "Payment HSM cluster", "service": "billing", "library": "hsm-pq-module", "version_at_advisory": "4.2.0", "version": "4.2.0", "connections": 12, "key": "KEY-PAY-01", "dependency_file": "Vendor firmware release notes 4.2", "checked": "2026-11-27", "checked_by": "Procurement lead" },
+    { "id": "K09", "name": "Meter data hub", "service": "meter-portal", "library": "kemlite", "version_at_advisory": "0.8.3", "version": "0.8.3", "connections": 40, "key": "KEY-MDH-01", "dependency_file": "meter-hub/sbom.json", "checked": "2026-11-25", "checked_by": "Platform security" },
+    { "id": "K10", "name": "PQC Monitor web front end", "service": "corporate-it", "library": "corvid-mlkem", "version_at_advisory": "2.2.0", "version": "2.4.1", "connections": 10, "key": "KEY-MON-01", "dependency_file": "monitor-proxy/conan.lock", "checked": "2026-11-25", "checked_by": "Platform security" }
+  ],
+
+  "keys": [
+    { "id": "KEY-PORTAL-01", "gb_week": 52.0, "last_rotated": "2026-11-28", "owner": "Platform security" },
+    { "id": "KEY-BILL-01", "gb_week": 18.5, "last_rotated": "2026-03-02", "owner": "Platform security" },
+    { "id": "KEY-SCADA-01", "gb_week": 9.4, "last_rotated": "2025-12-01", "owner": "Network control team" },
+    { "id": "KEY-TEL-01", "gb_week": 6.1, "last_rotated": "2026-11-29", "owner": "Network control team" },
+    { "id": "KEY-OMS-01", "gb_week": 3.2, "last_rotated": "2026-06-10", "owner": "Platform security" },
+    { "id": "KEY-VPN-01", "gb_week": 24.0, "last_rotated": "2026-11-27", "owner": "IT operations" },
+    { "id": "KEY-CAM-01", "gb_week": 1.1, "last_rotated": "2026-04-20", "owner": "IT operations" },
+    { "id": "KEY-PAY-01", "gb_week": 2.4, "last_rotated": "2026-01-15", "owner": "Platform security" },
+    { "id": "KEY-MDH-01", "gb_week": 4.0, "last_rotated": "2026-08-01", "owner": "Platform security" },
+    { "id": "KEY-MON-01", "gb_week": 0.3, "last_rotated": "2026-11-27", "owner": "Platform security" }
+  ],
+
+  "remediation_tasks": [
+    { "id": "T01", "component": "K01", "type": "update", "owner": "Platform security", "due": "2026-11-26", "status": "done", "effort_days": 1, "cost_eur": 600, "outage_risk": "low", "window": "Night window 02:00–04:00", "customer_impact": "No customer impact." },
+    { "id": "T02", "component": "K01", "type": "rotate", "owner": "Platform security", "due": "2026-11-28", "status": "done", "effort_days": 1, "cost_eur": 400, "outage_risk": "low", "window": "Night window 02:00–04:00", "customer_impact": "No customer impact." },
+    { "id": "T03", "component": "K01", "type": "reverify", "owner": "Security team", "due": "2026-11-30", "status": "done", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T04", "component": "K02", "type": "update", "owner": "Platform security", "due": "2026-11-27", "status": "done", "effort_days": 1, "cost_eur": 600, "outage_risk": "low", "window": "Night window 02:00–04:00", "customer_impact": "No customer impact." },
+    { "id": "T05", "component": "K02", "type": "rotate", "owner": "Platform security", "due": "2026-12-06", "status": "in-progress", "effort_days": 1.5, "cost_eur": 900, "outage_risk": "medium", "window": "Sunday maintenance window 02:00–04:00", "customer_impact": "The billing interface is unavailable for about 10 minutes." },
+    { "id": "T06", "component": "K02", "type": "reverify", "owner": "Security team", "due": "2026-12-08", "status": "todo", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T07", "component": "K03", "type": "update", "owner": "Network control team", "due": "2026-12-15", "status": "todo", "effort_days": 2, "cost_eur": 1800, "outage_risk": "medium", "window": "Firmware wave 2, night window", "customer_impact": "No direct customer impact. Control centre runs on manual backup for about 30 minutes." },
+    { "id": "T08", "component": "K03", "type": "rotate", "owner": "Network control team", "due": "2026-12-16", "status": "todo", "effort_days": 1, "cost_eur": 700, "outage_risk": "low", "window": "Night window 02:00–04:00", "customer_impact": "No customer impact." },
+    { "id": "T09", "component": "K03", "type": "reverify", "owner": "Security team", "due": "2026-12-18", "status": "todo", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T10", "component": "K04", "type": "update", "owner": "Network control team", "due": "2026-11-27", "status": "done", "effort_days": 1, "cost_eur": 600, "outage_risk": "low", "window": "Night window 02:00–04:00", "customer_impact": "No customer impact." },
+    { "id": "T11", "component": "K04", "type": "rotate", "owner": "Network control team", "due": "2026-11-29", "status": "done", "effort_days": 1, "cost_eur": 400, "outage_risk": "low", "window": "Night window 02:00–04:00", "customer_impact": "No customer impact." },
+    { "id": "T12", "component": "K04", "type": "reverify", "owner": "Security team", "due": "2026-12-01", "status": "in-progress", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T13", "component": "K06", "type": "update", "owner": "IT operations", "due": "2026-11-26", "status": "done", "effort_days": 1, "cost_eur": 500, "outage_risk": "low", "window": "Evening 20:00–21:00", "customer_impact": "No customer impact. Staff VPN reconnects once." },
+    { "id": "T14", "component": "K06", "type": "rotate", "owner": "IT operations", "due": "2026-11-27", "status": "done", "effort_days": 0.5, "cost_eur": 200, "outage_risk": "low", "window": "Evening 20:00–21:00", "customer_impact": "No customer impact." },
+    { "id": "T15", "component": "K06", "type": "reverify", "owner": "Security team", "due": "2026-11-28", "status": "done", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T16", "component": "K08", "type": "update", "owner": "Procurement lead", "due": "2026-12-10", "status": "blocked", "effort_days": 1, "cost_eur": 3500, "outage_risk": "medium", "window": "Not before the vendor statement", "customer_impact": "Card payments in the billing interface pause for about 15 minutes.", "note": "Waiting for the vendor to confirm whether firmware 4.2 is affected." },
+    { "id": "T17", "component": "K08", "type": "rotate", "owner": "Platform security", "due": "2026-12-12", "status": "todo", "effort_days": 1.5, "cost_eur": 1500, "outage_risk": "medium", "window": "Night window 02:00–04:00", "customer_impact": "Card payments in the billing interface pause for about 15 minutes." },
+    { "id": "T18", "component": "K08", "type": "reverify", "owner": "Security team", "due": "2026-12-14", "status": "todo", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T19", "component": "K10", "type": "update", "owner": "Platform security", "due": "2026-11-26", "status": "done", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T20", "component": "K10", "type": "rotate", "owner": "Platform security", "due": "2026-11-27", "status": "done", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." },
+    { "id": "T21", "component": "K10", "type": "reverify", "owner": "Security team", "due": "2026-11-28", "status": "done", "effort_days": 0.5, "cost_eur": 0, "outage_risk": "low", "window": "Any time", "customer_impact": "No customer impact." }
+  ],
+
+  "budget": { "year": 2026, "pqc_budget_eur": 480000, "spent_eur": 402000, "committed_eur": 61000, "note": "No additional budget this year. Remediation is paid from what is left." },
+
+  "disclosure": {
+    "released": false,
+    "decided_by": "CIO",
+    "draft_statement": "We were informed of a security issue in encryption software used across the industry. We have updated the affected systems serving you and are replacing the related keys in planned night windows. We have no indication that your data was accessed. We will keep you informed.",
+    "note": "Nothing about the vulnerability may be shared outside the organisation unless the CIO releases it. The customer report shows nothing about it until then."
+  },
+
+  "advisory_limits": [
+    "Whether an attacker measured the timing of our decapsulations. Timing attacks leave no trace in the data the dashboard collects.",
+    "Whether a long-term key was already recovered, or whether past traffic was decrypted with it.",
+    "Whether the payment HSM firmware is affected. Only the vendor can confirm this.",
+    "Flaws that no advisory describes yet. The advisory watch only matches published advisories."
   ]
 }

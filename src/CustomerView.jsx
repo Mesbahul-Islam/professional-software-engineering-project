@@ -27,6 +27,9 @@ export default function CustomerView({ M }) {
       ? `${gb(M.exposureGB)} GB/week of sensitive data on your services still uses classical encryption.`
       : 'No sensitive long-lived data on your services uses classical encryption.',
     M.openHigh.length ? `${plural(M.openHigh.length, 'security alert')} on your services is under investigation.` : null,
+    // Sprint 3: vulnerability details only once the CIO has released them.
+    M.unresolved.length && !D.disclosure.released ? 'Planned security maintenance on your services is still in progress.' : null,
+    D.disclosure.released ? D.disclosure.draft_statement : null,
   ].filter(Boolean).join(' ');
 
 
@@ -35,6 +38,15 @@ export default function CustomerView({ M }) {
       <Text color="secondary">
         Services covered by agreement {c.id}: {M.perService.map((s) => s.name).join(', ')}.
       </Text>
+
+      {!D.disclosure.released && (
+        <Banner
+          status="info"
+          title="Internal note, not part of the customer report"
+          description="Details of the ML-KEM advisory are withheld from this report until the CIO releases them. The status and numbers stay honest."
+          collapsible={false}
+        />
+      )}
 
       {M.proposed && (
         <Banner
@@ -99,7 +111,7 @@ export default function CustomerView({ M }) {
         <Card>
           <VStack gap={3}>
             <Heading level={3}>Your services</Heading>
-            <ServicesTable M={M} />
+            <ServicesTable M={M} isCustomer />
             <Text type="supporting" color="secondary">The mark on each bar is the contract target.</Text>
           </VStack>
         </Card>

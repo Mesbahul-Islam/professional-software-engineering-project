@@ -34,6 +34,97 @@ export function hndlRating(c) {
   return 'low';
 }
 
+// ---------- Sprint 3: ML-KEM libraries, advisories, keys and remediation ----------
+// Rule text: rules.library_text. Versions are compared as dotted numbers (2.4.1 < 2.10.0).
+export const ADV = D.advisories.find((a) => a.id === D.meta.active_advisory);
+export const LIB_STATUS = {
+  affected: { label: 'Affected', badge: 'error' },
+  unconfirmed: { label: 'Unconfirmed', badge: 'warning' },
+  fixed: { label: 'Fixed', badge: 'success' },
+  'not-affected': { label: 'Not affected', badge: 'neutral' },
+};
+export const KEY_STATUS = {
+  rotate: { label: 'Rotate', badge: 'error' },
+  rotated: { label: 'Rotated', badge: 'success' },
+  'not-exposed': { label: 'Not exposed', badge: 'neutral' },
+};
+export const TASK_STATUS = {
+  done: { label: 'Done', badge: 'success' },
+  'in-progress': { label: 'In progress', badge: 'info' },
+  todo: { label: 'To do', badge: 'neutral' },
+  blocked: { label: 'Blocked', badge: 'error' },
+  overdue: { label: 'Overdue', badge: 'error' },
+  'n/a': { label: 'Not needed', badge: 'neutral' },
+};
+export const TASK_TYPE = { update: 'Update library', rotate: 'Rotate key', reverify: 'Re-verify' };
+
+function cmpVersion(a, b) {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+export function inRange(version, entry) {
+  return cmpVersion(version, entry.introduced) >= 0 && (entry.fixed == null || cmpVersion(version, entry.fixed) < 0);
+}
+export function library(id) { return D.libraries.find((l) => l.id === id) || { id, name: id }; }
+
+function taskInfo(t) {
+  const overdue = t.status !== 'done' && t.due < D.meta.as_of;
+  return { ...t, overdue, shownStatus: overdue && t.status !== 'blocked' ? 'overdue' : t.status };
+}
+
+// One component that does ML-KEM, with its advisory status, key status and remediation.
+function componentInfo(c, agreement) {
+  const entry = ADV.affects.find((a) => a.library === c.library);
+  let status = 'not-affected';
+  if (entry) {
+    if (entry.unconfirmed) status = 'unconfirmed';
+    else if (inRange(c.version, entry)) status = 'affected';
+    else if (inRange(c.version_at_advisory, entry)) status = 'fixed';
+  }
+  const exposed = status !== 'not-affected';
+  const key = D.keys.find((k) => k.id === c.key);
+  const rotated = key.last_rotated >= ADV.published && (status === 'fixed');
+  const keyStatus = !exposed ? 'not-exposed' : rotated ? 'rotated' : 'rotate';
+  const tasks = D.remediation_tasks.filter((t) => t.component === c.id).map(taskInfo);
+  const step = (type) => {
+    const t = tasks.find((x) => x.type === type);
+    return t ? t.shownStatus : exposed ? 'todo' : 'n/a';
+  };
+  // Other advisories that match the version running now (the "advisory watch").
+  const watch = D.advisories.filter((a) => a.id !== ADV.id && a.affects.some((e) => e.library === c.library && (e.unconfirmed || inRange(c.version, e))));
+  return {
+    ...c,
+    lib: library(c.library),
+    status,
+    exposed,
+    notReady: status === 'affected' || status === 'unconfirmed',
+    key,
+    keyStatus,
+    tasks,
+    steps: { update: step('update'), rotate: step('rotate'), reverify: step('reverify') },
+    closed: exposed && tasks.length > 0 && tasks.every((t) => t.status === 'done'),
+    watch,
+    exception: D.exceptions.find((x) => x.component === c.id) || null,
+    covered: agreement.includes(c.service),
+  };
+}
+
+// "Q2 2028", "Feb 2027", "15 Dec 2026" -> last day of that period (for deadline checks).
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export function unblockDate(s) {
+  if (!s) return null;
+  const year = Number(s.match(/\d{4}/)[0]);
+  const q = s.match(/Q(\d)/);
+  const m = MONTHS.findIndex((x) => s.toLowerCase().includes(x));
+  const month = q ? Number(q[1]) * 3 : m + 1;
+  return new Date(year, month, 0).toISOString().slice(0, 10);
+}
+
 // Services covered by the customer agreement (optionally with the proposed change).
 function agreementIds(proposed) {
   const ids = [...D.contract.covered_services];
@@ -53,13 +144,46 @@ export function compute(scope, proposed) {
   const totalWeight = sum(services, 'weight');
   const series = D.readiness_months.map((m, i) =>
     services.reduce((a, s) => a + s.weight * s.readiness[i], 0) / totalWeight);
-  const now = series[series.length - 1];
-  const change = now - series[series.length - 2];
+  const rawNow = series[series.length - 1];
   const k = D.rules.forecast_months;
-  const monthlyGain = (now - series[series.length - 1 - k]) / k;
+  const monthlyGain = (rawNow - series[series.length - 1 - k]) / k;
   const daysLeft = daysBetween(D.meta.as_of, D.contract.deadline);
   const monthsLeft = daysLeft / 30.44;
-  const forecast = Math.min(100, now + monthlyGain * monthsLeft);
+
+  // Sprint 3: ML-KEM components, honest readiness and remediation.
+  const allComponents = D.components.map((c) => componentInfo(c, agreement));
+  const components = allComponents.filter((c) => inScope(c.service));
+  const openFix = (c) => c.tasks.filter((t) => t.status !== 'done');
+  // Points of one service that do not count while its library is affected or unconfirmed,
+  // and the part that comes back before the deadline (all open tasks due before it, none blocked).
+  const svcPoints = (s) => {
+    const list = allComponents.filter((c) => c.service === s.id && c.notReady);
+    const recoverable = list.filter((c) => openFix(c).length && openFix(c).every((t) => t.status !== 'blocked' && t.due <= D.contract.deadline));
+    return {
+      deduction: Math.min(s.readiness[s.readiness.length - 1], 100 * sum(list, 'connections') / s.connections),
+      recoverable: 100 * sum(recoverable, 'connections') / s.connections,
+    };
+  };
+  const weighted = (fn) => services.reduce((a, s) => a + s.weight * fn(s), 0) / totalWeight;
+  const deduction = weighted((s) => svcPoints(s).deduction);
+  const recovered = weighted((s) => Math.min(svcPoints(s).deduction, svcPoints(s).recoverable));
+  const now = rawNow - deduction;
+  const change = now - series[series.length - 2];
+
+  const tasks = components.flatMap((c) => c.tasks.map((t) => ({ ...t, componentName: c.name, service: c.service, covered: c.covered })))
+    .sort((a, b) => a.due.localeCompare(b.due));
+  const openTasks = tasks.filter((t) => t.status !== 'done');
+  const migrationSteps = D.planned_steps.filter((p) => !p.is_proposal && p.services.some(inScope) && p.date >= D.meta.as_of);
+  const capacityLeft = D.meta.team_capacity_days_per_month * monthsLeft;
+  const effort = {
+    remediationTotal: sum(tasks, 'effort_days'),
+    remediationLeft: sum(openTasks, 'effort_days'),
+    migrationLeft: sum(migrationSteps, 'effort_days'),
+    capacityLeft,
+  };
+  effort.migrationShare = Math.max(0, 1 - effort.remediationLeft / capacityLeft);
+  const rawForecast = Math.min(100, rawNow + monthlyGain * monthsLeft);
+  const forecast = Math.min(100, now + recovered + monthlyGain * monthsLeft * effort.migrationShare);
   const deadline = forecast >= target ? 'on' : forecast >= target - D.rules.at_risk_margin ? 'risk' : 'off';
 
   // Fallback connections and HNDL exposure.
@@ -74,15 +198,30 @@ export function compute(scope, proposed) {
 
   // Devices on fallback in scope, grouped by blocker.
   const deviceIds = [...new Set(conns.map((c) => c.device))];
-  const devices = D.devices.filter((d) => deviceIds.includes(d.id)).map((d) => ({ ...d, covered: deviceCovered(d.id) }));
+  const devices = D.devices.filter((d) => deviceIds.includes(d.id)).map((d) => ({
+    ...d, covered: deviceCovered(d.id), afterDeadline: d.unblocks ? unblockDate(d.unblocks) > D.contract.deadline : true,
+  }));
   const blockers = Object.entries(D.blockers).map(([code, b]) => ({
     code, ...b, devices: devices.filter((d) => d.blocker === code),
   })).filter((b) => b.devices.length).sort((a, b) => b.devices.length - a.devices.length);
 
+  // Component blockers (Sprint 3): affected or unconfirmed library, key not rotated yet.
+  const componentBlockers = [
+    { code: 'affected-library', items: components.filter((c) => c.status === 'affected') },
+    { code: 'unconfirmed-library', items: components.filter((c) => c.status === 'unconfirmed') },
+    { code: 'unrotated-key', items: components.filter((c) => c.status === 'fixed' && c.keyStatus === 'rotate') },
+  ].map((b) => ({ ...b, ...D.blockers[b.code] })).filter((b) => b.items.length);
+
   // Exceptions: agreement devices first (Sprint 2 priority), then soonest expiry.
-  const exceptions = D.exceptions.filter((x) => deviceIds.includes(x.device)).map((x) => {
+  // Sprint 3: an exception can also cover a component that cannot be patched yet.
+  const exceptions = D.exceptions.filter((x) => deviceIds.includes(x.device) || components.some((c) => c.id === x.component)).map((x) => {
     const days = daysBetween(D.meta.as_of, x.expires);
-    return { ...x, days, covered: deviceCovered(x.device) };
+    const comp = x.component ? components.find((c) => c.id === x.component) : null;
+    return {
+      ...x, days,
+      target: comp ? comp.name : x.device,
+      covered: comp ? comp.covered : deviceCovered(x.device),
+    };
   }).sort((a, b) => (b.covered - a.covered) || (a.days - b.days));
 
   // Downgrade alerts.
@@ -103,7 +242,46 @@ export function compute(scope, proposed) {
       ? { ok: true, text: 'No open high-severity downgrade alert' }
       : { ok: false, text: plural(openHigh.length, 'open high-severity downgrade alert') },
   ];
-  const status = (deadline === 'off' || openHigh.length) ? 'red' : checks.every((c) => c.ok) ? 'green' : 'amber';
+
+  // Sprint 3 checks: no affected or unconfirmed library, no exposed key left unrotated.
+  const unresolved = components.filter((c) => c.notReady);
+  const underException = unresolved.filter((c) => c.exception);
+  const affectedNoException = components.filter((c) => c.status === 'affected' && !c.exception);
+  const keyMap = new Map();
+  components.forEach((c) => {
+    const k = keyMap.get(c.key.id) || { ...c.key, components: [], status: 'not-exposed' };
+    k.components.push(c);
+    if (c.keyStatus === 'rotate' || (c.keyStatus === 'rotated' && k.status === 'not-exposed')) k.status = c.keyStatus;
+    keyMap.set(c.key.id, k);
+  });
+  const KEY_RANK = { rotate: 0, rotated: 1, 'not-exposed': 2 };
+  const keys = [...keyMap.values()].sort((a, b) => KEY_RANK[a.status] - KEY_RANK[b.status] || b.gb_week - a.gb_week);
+  const keysToRotate = keys.filter((x) => x.status === 'rotate');
+  checks.push(
+    unresolved.length === 0
+      ? { ok: true, text: 'No component runs an affected or unconfirmed ML-KEM library' }
+      : { ok: false, text: `${plural(unresolved.length, 'component')} still run an affected or unconfirmed ML-KEM library` + (underException.length ? ` (${underException.length} under an accepted exception)` : '') },
+    keysToRotate.length === 0
+      ? { ok: true, text: 'Every exposed long-term key has been rotated' }
+      : { ok: false, text: `${plural(keysToRotate.length, 'exposed long-term key')} not rotated yet (${gb(sum(keysToRotate, 'gb_week'))} GB/week protected by them)` },
+  );
+  const status = (deadline === 'off' || openHigh.length || affectedNoException.length) ? 'red' : checks.every((c) => c.ok) ? 'green' : 'amber';
+
+  // Advisory watch: published advisories and which in-scope components they match now.
+  const advisories = D.advisories.map((a) => {
+    const matches = components.filter((c) => a.affects.some((e) => e.library === c.library && (e.unconfirmed || inRange(c.version, e))));
+    const everMatched = components.filter((c) => a.affects.some((e) => e.library === c.library && (e.unconfirmed || inRange(c.version_at_advisory, e))));
+    return { ...a, matches, everMatched, isNewMatch: !a.reviewed && matches.length > 0 };
+  }).sort((a, b) => b.published.localeCompare(a.published));
+
+  // Remediation cost against the (organisation-wide) budget.
+  const B = D.budget;
+  const cost = {
+    total: sum(tasks, 'cost_eur'),
+    left: sum(openTasks, 'cost_eur'),
+    budgetLeft: B.pqc_budget_eur - B.spent_eur - B.committed_eur,
+    protectsGB: sum(keysToRotate, 'gb_week'),
+  };
 
   // Fallback trade-off: what each option would protect and cost.
   const total = D.meta.monitoring_points_total;
@@ -142,7 +320,9 @@ export function compute(scope, proposed) {
   // Per-service rows (customer view).
   const perService = services.map((s) => ({
     ...s,
-    now: s.readiness[s.readiness.length - 1],
+    rawNow: s.readiness[s.readiness.length - 1],
+    deduction: svcPoints(s).deduction,
+    now: s.readiness[s.readiness.length - 1] - svcPoints(s).deduction,
     gain: s.readiness[s.readiness.length - 1] - s.readiness[s.readiness.length - 1 - k],
     fallback: conns.filter((c) => c.service === s.id).length,
     exposureGB: sum(exposed.filter((c) => c.service === s.id), 'gb_week'),
@@ -152,6 +332,8 @@ export function compute(scope, proposed) {
     scope, proposed, ids, target, series, now, change, monthlyGain, forecast, deadline, daysLeft, monthsLeft,
     conns, exposed, exposureGB, devices, blockers, exceptions, alerts, openAlerts, openHigh,
     checks, status, options, risks, notifications, steps, perService,
+    rawNow, rawForecast, deduction, recovered, components, allComponents, componentBlockers, unresolved, underException,
+    keys, keysToRotate, tasks, openTasks, effort, cost, advisories, migrationSteps,
     scopeLabel: scope === 'org' ? 'Whole organisation' : `${D.contract.short_name} agreement` + (proposed ? ' (with proposed change)' : ''),
   };
 }

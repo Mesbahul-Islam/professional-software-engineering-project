@@ -39,7 +39,7 @@ export function WidgetCard({ title, subtitle, action, children, padding = 6 }) {
 }
 
 // Per-service readiness with the contract target marked on each bar.
-export function ServicesTable({ M, isCompact }) {
+export function ServicesTable({ M, isCompact, isCustomer }) {
   const columns = [
     { key: 'name', header: 'Service', width: proportional(1) },
     {
@@ -53,7 +53,7 @@ export function ServicesTable({ M, isCompact }) {
             variant={s.now >= M.target ? 'success' : 'accent'}
             marks={[{ value: M.target, label: `Target ${M.target}` }]}
           />
-          <Text type="supporting">{s.now} / 100</Text>
+          <Text type="supporting">{round1(s.now)} / 100{!isCustomer && s.deduction > 0 ? ` (−${round1(s.deduction)} affected library)` : ''}</Text>
         </VStack>
       ),
     },
@@ -123,9 +123,11 @@ const chartColors = {
 // Readiness history (solid), forecast to the contract deadline (dashed) and the contract target.
 export function TrendChart({ M }) {
   const n = M.series.length;
+  // Last month: the reported score (history) and the honest score after the advisory (Sprint 3).
   const data = D.readiness_months.map((m, i) => ({
     x: m,
     history: Number(round1(M.series[i])),
+    honest: i === n - 1 && M.deduction > 0 ? Number(round1(M.now)) : null,
     forecast: i === n - 1 ? Number(round1(M.now)) : null,
   }));
   data.push({ x: 'Deadline', history: null, forecast: Number(round1(M.forecast)) });
@@ -146,11 +148,13 @@ export function TrendChart({ M }) {
             label={{ value: `Contract target ${M.target}`, position: 'insideTopLeft', fontSize: 12, fill: chartColors.text }}
           />
           <Line type="linear" dataKey="history" name="Readiness" stroke={chartColors.line} strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false} />
+          <Line type="linear" dataKey="honest" name="Honest score (affected libraries not counted)" stroke="var(--color-data-categorical-red)" strokeWidth={0} dot={{ r: 5 }} isAnimationActive={false} />
           <Line type="linear" dataKey="forecast" name="Forecast" stroke={chartColors.line} strokeWidth={2} strokeDasharray="3 4" dot connectNulls isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
       <HStack gap={4} wrap="wrap">
-        <Text type="supporting" color="secondary">Solid: readiness, today {round0(M.now)}</Text>
+        <Text type="supporting" color="secondary">Solid: reported readiness, {round1(M.rawNow)}</Text>
+        {M.deduction > 0 && <Text type="supporting" color="secondary">Red dot: honest score today {round1(M.now)}</Text>}
         <Text type="supporting" color="secondary">Dashed: forecast {round1(M.forecast)} at the deadline</Text>
       </HStack>
     </VStack>
